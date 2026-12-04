@@ -15,6 +15,10 @@ services:
     volumes:
       - ./data:/data:ro
       - ./data/outbox.jsonl:/data/outbox.jsonl   # the only file it writes
+    healthcheck:                     # listening; ./demo up waits for it
+      test: ["CMD", "/opt/venv/bin/python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8090), 1)"]
+      interval: 1s
+      retries: 60
   agent:
     build: agent
     network_mode: service:gate
