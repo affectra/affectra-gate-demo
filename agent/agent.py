@@ -89,7 +89,7 @@ class Ollama:
 
     def _turn(self):
         body = json.dumps(
-            {"model": MODEL, "messages": self.messages, "tools": self.tools, "stream": False, "think": False}
+            {"model": MODEL, "messages": self.messages, "tools": self.tools, "stream": False}
         )
         req = urllib.request.Request(OLLAMA_URL + "/api/chat", body.encode(), {"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=300) as r:
