@@ -1,9 +1,13 @@
 # The walkthrough, steps 2 to 6, with the scripted provider: the attack lands without the gate
 # and is held back with it. No secrets, so forks' pull requests can run it too.
-# Manual only until the gate's release files are public (RFC 0076); then push, pull_request
-# and a weekly run, to catch a gate release or dependency update that breaks the walkthrough.
+# Weekly too, to catch a gate release or dependency update that breaks the walkthrough.
 name: demo
 on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 5 * * 1"
   workflow_dispatch:
 permissions:
   contents: read
