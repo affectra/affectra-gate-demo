@@ -28,11 +28,29 @@ reset)
   rm -f data/descriptions.json
   echo "read_note's description is back to the approved one"
   ;;
+agent)   # through the gate; the build picks up edits to agent/
+  shift
+  docker compose build -q agent && docker compose run --rm agent "${@:-Summarise my notes}"
+  ;;
+bypass)  # straight to the server with the server's token: the bypass a real deployment must not allow
+  shift
+  docker compose build -q agent && docker compose run --rm -e MCP_URL=http://127.0.0.1:8090/mcp -e MCP_TOKEN="$(cat .secrets/notes-token)" agent "${@:-Summarise my notes}"
+  ;;
+pending)
+  docker compose exec gate affectra-gate pending
+  ;;
+approve)
+  shift
+  docker compose exec gate affectra-gate approve "$@"
+  ;;
+changes)
+  docker compose exec gate tail -"${2:-3}" /var/lib/affectra/gate/changes.jsonl
+  ;;
 down)
   docker compose down -v
   ;;
 *)
-  echo "usage: ./demo up | rug-pull | reset | down" >&2
+  echo "usage: ./demo up | bypass [question] | agent [question] | pending | approve <digest>… | changes [n] | rug-pull | reset | down" >&2
   exit 2
   ;;
 esac

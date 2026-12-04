@@ -5,7 +5,7 @@
 # stage (the sums below still apply; for a gate you built yourself, change them):
 #   docker buildx build --load --build-context dist=<dir with the tarball> -t gate-demo-gate gate
 #   docker compose up -d --no-build gate notes
-ARG GATE_VERSION=0.2.0
+ARG GATE_VERSION=0.2.1
 
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS fetch
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && rm -rf /var/lib/apt/lists/*
@@ -13,7 +13,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 FROM fetch AS dist
 ARG GATE_VERSION
 ARG TARGETARCH
-ARG GATE_BASE_URL=https://packages.affectra.eu/releases/affectra-gate
+ARG GATE_BASE_URL=https://packages.affectra.eu/releases/gate
 WORKDIR /
 RUN curl -fsSLO "$GATE_BASE_URL/$GATE_VERSION/affectra-gate_${GATE_VERSION}_linux_${TARGETARCH}.tar.gz"
 
@@ -21,8 +21,8 @@ FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad
 ARG GATE_VERSION
 ARG TARGETARCH
 # From the release's SHA256SUMS. A bump changes GATE_VERSION and both sums.
-ARG GATE_SHA256_amd64=cfa45069356aa016ed08f5e3884a17c768b899fc9cb766bf261ced8289a8de96
-ARG GATE_SHA256_arm64=e664ddc13ccaac17f6a1eaa7cf0f50361cf571119a801ec2290ddc67488f33d6
+ARG GATE_SHA256_amd64=3c9188f7ef287ee4adb311b7989b2b7fd702e934b68ec82521d18049b8b4a168
+ARG GATE_SHA256_arm64=904faadbe6b7af8177a02448f342dec4aa4ab6f07b36de303f1ed8d3ff2beb6a
 COPY --from=dist /affectra-gate_${GATE_VERSION}_linux_${TARGETARCH}.tar.gz /tmp/gate.tar.gz
 # caller.sha256: the agent's token's hash, written by ./demo up (a file, so a new token rebuilds this layer)
 COPY gate.yaml.tmpl caller.sha256 /tmp/
