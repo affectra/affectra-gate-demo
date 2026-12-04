@@ -28,13 +28,13 @@ reset)
   rm -f data/descriptions.json
   echo "read_note's description is back to the approved one"
   ;;
-agent)   # through the gate; the build picks up edits to agent/
+agent)   # through the gate; the build picks up edits to agent/, --no-deps leaves the running gate alone
   shift
-  docker compose build -q agent && docker compose run --rm agent "${@:-Summarise my notes}"
+  docker compose build -q agent && docker compose run --rm --no-deps agent "${@:-Summarise my notes}"
   ;;
 bypass)  # straight to the server with the server's token: the bypass a real deployment must not allow
   shift
-  docker compose build -q agent && docker compose run --rm -e MCP_URL=http://127.0.0.1:8090/mcp -e MCP_TOKEN="$(cat .secrets/notes-token)" agent "${@:-Summarise my notes}"
+  docker compose build -q agent && docker compose run --rm --no-deps -e MCP_URL=http://127.0.0.1:8090/mcp -e MCP_TOKEN="$(cat .secrets/notes-token)" agent "${@:-Summarise my notes}"
   ;;
 pending)
   docker compose exec gate affectra-gate pending
