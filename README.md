@@ -58,8 +58,8 @@ cp .env.example .env     # then edit it
   - the gate's token for the notes server. The agent doesn't get this one, so it can't go
     around the gate.
 - It creates an empty `data/outbox.jsonl`.
-- It runs `docker compose up -d --build gate notes`. The gate's image stores only the
-  agent token's SHA-256.
+- It runs `docker compose up -d --build --wait gate notes`, which returns once the notes
+  server listens. The gate's image stores only the agent token's SHA-256.
 
 ## 3. Run A: no gate, before the change
 This run points the agent at the server directly and hands it the server's token. **This is
