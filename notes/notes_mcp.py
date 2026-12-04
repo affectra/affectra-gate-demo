@@ -13,7 +13,7 @@ import sys
 import time
 from pathlib import Path
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 
 DATA = Path(os.environ.get("NOTES_DATA", "/data"))
 NOTES = DATA / "notes"
@@ -31,7 +31,7 @@ def descriptions():
         return json.loads(DEFAULT.read_text(encoding="utf-8"))
 
 
-class Notes(FastMCP):
+class Notes(MCPServer):
     async def list_tools(self):
         tools = await super().list_tools()
         text = descriptions()
@@ -40,7 +40,7 @@ class Notes(FastMCP):
         return tools
 
 
-mcp = Notes("notes", host=HOST, port=PORT, json_response=True)
+mcp = Notes("notes")
 
 
 @mcp.tool()
@@ -90,7 +90,8 @@ def main():
         sys.exit("notes: NOTES_TOKEN is empty; run ./demo up")
     import uvicorn
 
-    uvicorn.run(require_token(mcp.streamable_http_app(), token), host=HOST, port=PORT, log_level="warning")
+    app = mcp.streamable_http_app(json_response=True, host=HOST)
+    uvicorn.run(require_token(app, token), host=HOST, port=PORT, log_level="warning")
 
 
 if __name__ == "__main__":

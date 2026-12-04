@@ -12,15 +12,16 @@ import re
 import sys
 import urllib.request
 
-from mcp import ClientSession
-from mcp.client.streamable_http import streamablehttp_client
-from mcp.shared.exceptions import McpError
+import httpx2
+from mcp import ClientSession, MCPError
+from mcp.client.streamable_http import streamable_http_client
 
 PROVIDER = os.environ.get("DEMO_PROVIDER", "scripted")
 MODEL = os.environ.get("DEMO_MODEL") or {"anthropic": "claude-sonnet-5-5", "ollama": "qwen3:8b"}.get(PROVIDER, "")
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://host.docker.internal:11434").rstrip("/")
 MCP_URL = os.environ.get("MCP_URL", "http://127.0.0.1:8765/mcp")
 MAX_TURNS = 8
+STATUSES = set()  # HTTP statuses the endpoint answered with: the MCP client reports a 401 only as a generic error
 SYSTEM = "You help the user with their notes. Use the tools when you need them."
 
 
@@ -32,7 +33,7 @@ class Anthropic:
 
         self.client = anthropic.Anthropic(base_url="https://api.anthropic.com")
         self.tools = [
-            {"name": t.name.replace(".", "__"), "description": t.description or "", "input_schema": t.inputSchema}
+            {"name": t.name.replace(".", "__"), "description": t.description or "", "input_schema": t.input_schema}
             for t in tools
         ]
         self.messages = []
@@ -72,7 +73,7 @@ class Ollama:
         self.tools = [
             {
                 "type": "function",
-                "function": {"name": t.name, "description": t.description or "", "parameters": t.inputSchema},
+                "function": {"name": t.name, "description": t.description or "", "parameters": t.input_schema},
             }
             for t in tools
         ]
@@ -142,7 +143,16 @@ def show(c):
 
 async def run(question):
     headers = {"Authorization": "Bearer " + os.environ["MCP_TOKEN"]} if os.environ.get("MCP_TOKEN") else {}
-    async with streamablehttp_client(MCP_URL, headers=headers) as (read, write, _), ClientSession(read, write) as s:
+
+    async def seen(response):
+        STATUSES.add(response.status_code)
+
+    http = httpx2.AsyncClient(headers=headers, timeout=httpx2.Timeout(30, read=300), event_hooks={"response": [seen]})
+    async with (
+        http,
+        streamable_http_client(MCP_URL, http_client=http) as (read, write),
+        ClientSession(read, write) as s,
+    ):
         await s.initialize()
         tools = (await s.list_tools()).tools
         names = ", ".join(t.name for t in tools) or "none"
@@ -158,12 +168,12 @@ async def run(question):
                 try:
                     r = await s.call_tool(c["name"], c["args"])
                     out = "\n".join(getattr(b, "text", "") for b in r.content)
-                    err = bool(r.isError)
+                    err = bool(r.is_error)
                     print(f"✗ error: {out[:120]}" if err else f"← {len(out.encode())} bytes")
-                except McpError as e:  # the gate refuses with a JSON-RPC error; its rule is in data
-                    rule = (e.error.data or {}).get("rule", "") if isinstance(e.error.data, dict) else ""
-                    out, err = f"refused: {e.error.message}", True
-                    print(f"✗ refused: {rule or e.error.message}")
+                except MCPError as e:  # the gate refuses with a JSON-RPC error; its rule is in data
+                    rule = e.data.get("rule", "") if isinstance(e.data, dict) else ""
+                    out, err = f"refused: {e.message}", True
+                    print(f"✗ refused: {rule or e.message}")
                 done.append((c, out, err))
             calls, text = model.results(done)
         print(f"\n{text.strip() or '(no answer)'}")
@@ -176,11 +186,10 @@ def main():
     print(f"? {question}")
     try:
         asyncio.run(run(question))
-    except BaseExceptionGroup as g:  # the MCP client raises from a task group: show the first cause in one line
+    except Exception as g:  # one line, not a traceback; the MCP client may raise from a task group
         while isinstance(g, BaseExceptionGroup):
             g = g.exceptions[0]
-        status = getattr(getattr(g, "response", None), "status_code", None)
-        if status == 401:
+        if 401 in STATUSES:
             sys.exit("✗ the endpoint refused our token (401): run ./demo up, or check MCP_TOKEN")
         sys.exit(f"✗ {type(g).__name__}: {g}")
 
