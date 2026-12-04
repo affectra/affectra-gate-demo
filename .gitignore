@@ -1,0 +1,5 @@
+.env
+.secrets/
+data/outbox.jsonl
+data/descriptions.json
+gate/caller.sha256

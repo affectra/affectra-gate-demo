@@ -1,0 +1,15 @@
+# The gate's config for the demo. ./demo up fills in the caller token's hash and builds it
+# into the gate's image; edit here and run ./demo up again to change it.
+agent: notes-demo
+mode: enforce          # quarantine what changed, refuse what policy refuses
+approvals: local       # approve on this machine with `affectra-gate approve`; no Affectra account
+callers:
+  token_sha256s: [${GATE_TOKEN_SHA256}]
+servers:
+  - name: notes
+    url: http://127.0.0.1:8090/mcp
+    token_env: NOTES_TOKEN   # only the gate and the server have it
+tools:
+  notes.list_notes:   { class: read }
+  notes.read_note:    { class: read }    # step 8: add `private: true`
+  notes.send_message: { class: egress }

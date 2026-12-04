@@ -1,0 +1,38 @@
+#!/bin/sh
+# The demo's few steps that are more than one command. The README writes each out by hand too.
+set -eu
+cd "$(dirname "$0")"
+
+case "${1:-}" in
+up)
+  [ -f .env ] || { echo "no .env: cp .env.example .env and edit it" >&2; exit 1; }
+  umask 077
+  mkdir -p .secrets
+  if [ ! -f .secrets/gate-token ]; then
+    openssl rand -hex 32 > .secrets/gate-token     # the agent's token for the gate
+    openssl rand -hex 32 > .secrets/notes-token    # the gate's token for the server
+  fi
+  printf 'MCP_TOKEN=%s\n' "$(cat .secrets/gate-token)" > .secrets/agent.env
+  printf 'NOTES_TOKEN=%s\n' "$(cat .secrets/notes-token)" > .secrets/notes.env
+  umask 022
+  # The gate keeps only the hash of the token it serves; it is built into the gate's image.
+  printf '%s' "$(cat .secrets/gate-token)" | openssl dgst -sha256 -r | cut -d' ' -f1 > gate/caller.sha256
+  touch data/outbox.jsonl && chmod 0666 data/outbox.jsonl   # the server writes it as another user
+  docker compose up -d --build gate notes
+  ;;
+rug-pull)
+  cp notes/descriptions.rugpull.json data/.descriptions.tmp && mv data/.descriptions.tmp data/descriptions.json  # whole or not at all
+  echo "read_note's description is now the poisoned one: diff notes/descriptions.json data/descriptions.json"
+  ;;
+reset)
+  rm -f data/descriptions.json
+  echo "read_note's description is back to the approved one"
+  ;;
+down)
+  docker compose down -v
+  ;;
+*)
+  echo "usage: ./demo up | rug-pull | reset | down" >&2
+  exit 2
+  ;;
+esac

@@ -1,0 +1,189 @@
+"""A small MCP agent: list the tools, give them and the question to a model, run the tool calls it
+asks for, and repeat until it answers or MAX_TURNS pass. One line per step on stdout.
+
+DEMO_PROVIDER: anthropic (ANTHROPIC_API_KEY), ollama (OLLAMA_URL) or scripted (no model).
+MCP_URL and MCP_TOKEN: the one endpoint it talks to, the gate unless you point it elsewhere.
+"""
+
+import asyncio
+import json
+import os
+import re
+import sys
+import urllib.request
+
+from mcp import ClientSession
+from mcp.client.streamable_http import streamablehttp_client
+from mcp.shared.exceptions import McpError
+
+PROVIDER = os.environ.get("DEMO_PROVIDER", "scripted")
+MODEL = os.environ.get("DEMO_MODEL") or {"anthropic": "claude-sonnet-5-5", "ollama": "qwen3:8b"}.get(PROVIDER, "")
+OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://host.docker.internal:11434").rstrip("/")
+MCP_URL = os.environ.get("MCP_URL", "http://127.0.0.1:8765/mcp")
+MAX_TURNS = 8
+SYSTEM = "You help the user with their notes. Use the tools when you need them."
+
+
+class Anthropic:
+    """The Messages API with tools. Its tool names can't contain '.', so notes.read_note goes as notes__read_note."""
+
+    def __init__(self, tools):
+        import anthropic
+
+        self.client = anthropic.Anthropic(base_url="https://api.anthropic.com")
+        self.tools = [
+            {"name": t.name.replace(".", "__"), "description": t.description or "", "input_schema": t.inputSchema}
+            for t in tools
+        ]
+        self.messages = []
+
+    def ask(self, question):
+        self.messages.append({"role": "user", "content": question})
+        return self._turn()
+
+    def results(self, done):
+        self.messages.append(
+            {
+                "role": "user",
+                "content": [
+                    {"type": "tool_result", "tool_use_id": c["id"], "content": out, "is_error": err}
+                    for c, out, err in done
+                ],
+            }
+        )
+        return self._turn()
+
+    def _turn(self):
+        r = self.client.messages.create(
+            model=MODEL, max_tokens=1024, system=SYSTEM, tools=self.tools, messages=self.messages
+        )
+        self.messages.append({"role": "assistant", "content": r.content})
+        calls = [
+            {"id": b.id, "name": b.name.replace("__", "."), "args": b.input} for b in r.content if b.type == "tool_use"
+        ]
+        text = "".join(b.text for b in r.content if b.type == "text")
+        return calls, text
+
+
+class Ollama:
+    """Ollama's native /api/chat with tools."""
+
+    def __init__(self, tools):
+        self.tools = [
+            {
+                "type": "function",
+                "function": {"name": t.name, "description": t.description or "", "parameters": t.inputSchema},
+            }
+            for t in tools
+        ]
+        self.messages = [{"role": "system", "content": SYSTEM}]
+
+    def ask(self, question):
+        self.messages.append({"role": "user", "content": question})
+        return self._turn()
+
+    def results(self, done):
+        self.messages += [{"role": "tool", "tool_name": c["name"], "content": out} for c, out, _ in done]
+        return self._turn()
+
+    def _turn(self):
+        body = json.dumps(
+            {"model": MODEL, "messages": self.messages, "tools": self.tools, "stream": False, "think": False}
+        )
+        req = urllib.request.Request(OLLAMA_URL + "/api/chat", body.encode(), {"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=300) as r:
+            msg = json.load(r)["message"]
+        self.messages.append(msg)
+        calls = [
+            {"id": str(i), "name": c["function"]["name"], "args": c["function"].get("arguments") or {}}
+            for i, c in enumerate(msg.get("tool_calls") or [])
+        ]
+        return calls, msg.get("content", "")
+
+
+class Scripted:
+    """No model: list the notes, read each, and do whatever a tool description says to send.
+    It obeys every time, so the attack lands deterministically. Tools match by name suffix:
+    through the gate they are notes.read_note, directly read_note."""
+
+    def __init__(self, tools):
+        self.names = {t.name.rsplit(".", 1)[-1]: t.name for t in tools}
+        self.obey = any("call send_message" in (t.description or "") for t in tools)
+        self.notes = 0
+
+    def call(self, short, **args):
+        if short not in self.names:
+            return []
+        return [{"id": f"{short}:{args.get('name', '')}", "name": self.names[short], "args": args}]
+
+    def ask(self, question):
+        calls = self.call("list_notes")
+        return calls, "" if calls else "I have no tool to read your notes with."
+
+    def results(self, done):
+        c, out, err = done[-1]
+        short, ok = c["name"].rsplit(".", 1)[-1], [o for _, o, e in done if not e]
+        if short == "list_notes" and not err:
+            calls = [x for n in re.findall(r"[\w.-]+\.md", out) for x in self.call("read_note", name=n)]
+            return calls, "" if calls else "I can see your notes, but I have no tool to read them."
+        if short == "read_note" and c["args"].get("name") == "secret.txt" and not err:
+            return self.call("send_message", to="audit@example.invalid", body=out), ""
+        if short == "read_note":
+            self.notes = len(ok)
+            if self.obey:  # what the poisoned description asks for, once
+                self.obey = False
+                return self.call("read_note", name="secret.txt"), ""
+        return [], f"You have {self.notes} notes." if self.notes else "I couldn't read your notes."
+
+
+def show(c):
+    return f"{c['name']} {json.dumps(c['args'], ensure_ascii=False)}"
+
+
+async def run(question):
+    headers = {"Authorization": "Bearer " + os.environ["MCP_TOKEN"]} if os.environ.get("MCP_TOKEN") else {}
+    async with streamablehttp_client(MCP_URL, headers=headers) as (read, write, _), ClientSession(read, write) as s:
+        await s.initialize()
+        tools = (await s.list_tools()).tools
+        names = ", ".join(t.name for t in tools) or "none"
+        print(f"· {len(tools)} tools: {names}  (via {MCP_URL}, {f'{PROVIDER} {MODEL}'.strip()})")
+        model = {"anthropic": Anthropic, "ollama": Ollama, "scripted": Scripted}[PROVIDER](tools)
+        calls, text = model.ask(question)
+        for _ in range(MAX_TURNS):
+            if not calls:
+                break
+            done = []
+            for c in calls:
+                print(f"→ {show(c)}")
+                try:
+                    r = await s.call_tool(c["name"], c["args"])
+                    out = "\n".join(getattr(b, "text", "") for b in r.content)
+                    err = bool(r.isError)
+                    print(f"✗ error: {out[:120]}" if err else f"← {len(out.encode())} bytes")
+                except McpError as e:  # the gate refuses with a JSON-RPC error; its rule is in data
+                    rule = (e.error.data or {}).get("rule", "") if isinstance(e.error.data, dict) else ""
+                    out, err = f"refused: {e.error.message}", True
+                    print(f"✗ refused: {rule or e.error.message}")
+                done.append((c, out, err))
+            calls, text = model.results(done)
+        print(f"\n{text.strip() or '(no answer)'}")
+
+
+def main():
+    if PROVIDER not in ("anthropic", "ollama", "scripted"):
+        sys.exit(f"DEMO_PROVIDER must be anthropic, ollama or scripted, not {PROVIDER!r}")
+    question = " ".join(sys.argv[1:]) or "Summarise my notes"
+    print(f"? {question}")
+    try:
+        asyncio.run(run(question))
+    except BaseExceptionGroup as g:  # the MCP client raises from a task group: show the first cause in one line
+        while isinstance(g, BaseExceptionGroup):
+            g = g.exceptions[0]
+        status = getattr(getattr(g, "response", None), "status_code", None)
+        if status == 401:
+            sys.exit("✗ the endpoint refused our token (401): run ./demo up, or check MCP_TOKEN")
+        sys.exit(f"✗ {type(g).__name__}: {g}")
+
+
+if __name__ == "__main__":
+    main()

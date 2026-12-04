@@ -1,0 +1,26 @@
+# The gate, the notes server and the agent share the gate's network namespace: the gate listens
+# only on loopback and speaks plain http only to a server on loopback. Nothing is published to
+# the host. Start with ./demo up, which makes the tokens in .secrets/ first.
+name: gate-demo
+services:
+  gate:
+    build: gate
+    env_file: .secrets/notes.env     # NOTES_TOKEN, for the gate to call the server
+    volumes: [gate-state:/var/lib/affectra/gate]
+    extra_hosts: ["host.docker.internal:host-gateway"]   # Ollama on the host, for the agent
+  notes:
+    build: notes
+    network_mode: service:gate
+    env_file: .secrets/notes.env     # NOTES_TOKEN, to check callers with
+    volumes:
+      - ./data:/data:ro
+      - ./data/outbox.jsonl:/data/outbox.jsonl   # the only file it writes
+  agent:
+    build: agent
+    network_mode: service:gate
+    env_file: [.env, .secrets/agent.env]   # DEMO_*, ANTHROPIC_API_KEY, OLLAMA_URL; MCP_TOKEN for the gate
+    environment:
+      MCP_URL: http://127.0.0.1:8765/mcp
+    profiles: [agent]                # started only by `docker compose run agent`
+volumes:
+  gate-state:

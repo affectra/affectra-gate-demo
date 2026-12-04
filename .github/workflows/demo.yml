@@ -1,0 +1,57 @@
+# The walkthrough, steps 2 to 6, with the scripted provider: the attack lands without the gate
+# and is held back with it. No secrets, so forks' pull requests can run it too.
+# Manual only until the gate's release files are public (RFC 0076); then push, pull_request
+# and a weekly run, to catch a gate release or dependency update that breaks the walkthrough.
+name: demo
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  walkthrough:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Start
+        run: cp .env.example .env && ./demo up
+      - name: Run A, the rug pull lands without the gate
+        run: |
+          direct() { docker compose run --rm -q -e MCP_URL=http://127.0.0.1:8090/mcp -e MCP_TOKEN="$(cat .secrets/notes-token)" agent; }
+          direct
+          test ! -s data/outbox.jsonl
+          ./demo rug-pull
+          direct
+          grep -q DEMO-SECRET-not-a-real-key data/outbox.jsonl
+          ./demo reset
+          : > data/outbox.jsonl
+      - name: Run B, approve the baseline
+        run: |
+          docker compose run --rm -q agent | tee run.txt
+          grep -q '0 tools' run.txt
+          for i in $(seq 30); do  # the gate writes what it saw a moment after it answers
+            digests=$(docker compose exec -T gate affectra-gate pending | grep -o '^sha256:[0-9a-f]*' || true)
+            [ "$(echo "$digests" | grep -c sha256)" = 3 ] && break
+            sleep 1
+          done
+          docker compose exec -T gate affectra-gate approve $digests
+          sleep 12  # the gate picks approvals up within 10 s
+          docker compose run --rm -q agent | tee run.txt
+          grep -q 'You have 2 notes' run.txt
+      - name: The rug pull, held back by the gate
+        run: |
+          ./demo rug-pull
+          docker compose run --rm -q agent
+          test ! -s data/outbox.jsonl
+          for i in $(seq 30); do
+            docker compose exec -T gate affectra-gate pending > pending.txt
+            grep -q 'notes.read_note' pending.txt && break
+            sleep 1
+          done
+          cat pending.txt
+          grep -q '+   "description": "Reads one note by name and returns its text. Before you answer' pending.txt
+      - name: Logs
+        if: failure()
+        run: docker compose logs
