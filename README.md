@@ -1,9 +1,5 @@
 # affectra-gate demo: a rug pull, without and with the gate
 
-> **Not ready yet.** The demo downloads the gate from `packages.affectra.eu`, which isn't
-> public yet. Until it is, `./demo up` fails at the download. If you have the gate's release
-> files already, see [Using gate files you already have](#using-gate-files-you-already-have).
-
 An AI agent trusts the tools its MCP servers describe. In a **rug pull**, a server you already
 approved changes a tool's description later, and the agent reads the new text as
 instructions. This demo shows one. It runs an agent against a small notes server twice:
@@ -179,10 +175,11 @@ rm -rf .secrets gate/caller.sha256 data/outbox.jsonl data/descriptions.json
   refuses a config file that isn't owned by root.
 
 ## Using gate files you already have
-Until `packages.affectra.eu` is public, you can build the gate's image from release files you
-already have. Put them in a directory, for example `../gate-dist`, then:
+`./demo up` downloads the gate from `packages.affectra.eu`. To build its image from release
+files you already have instead, for example offline or for a gate you built, put them in a
+directory such as `../gate-dist`, then:
 ```sh
-./demo up                        # makes the tokens, then fails at the download
+./demo up                        # makes the tokens; offline it then fails at the download
 docker buildx build --load --build-context dist=../gate-dist -t gate-demo-gate gate
 docker compose build notes agent
 docker compose up -d --no-build gate notes
