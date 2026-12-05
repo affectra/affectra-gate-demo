@@ -4,7 +4,7 @@ updates:
     directories: [/agent, /notes]
     schedule: { interval: weekly }
   - package-ecosystem: docker
-    directories: [/agent, /notes, /gate]
+    directories: [/agent, /notes, /tool-proxy]
     schedule: { interval: weekly }
   - package-ecosystem: github-actions
     directory: /

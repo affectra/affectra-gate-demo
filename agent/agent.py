@@ -2,7 +2,7 @@
 asks for, and repeat until it answers or MAX_TURNS pass. One line per step on stdout.
 
 DEMO_PROVIDER: anthropic (ANTHROPIC_API_KEY), ollama (OLLAMA_URL) or scripted (no model).
-MCP_URL and MCP_TOKEN: the one endpoint it talks to, the gate unless you point it elsewhere.
+MCP_URL and MCP_TOKEN: the one endpoint it talks to, the tool proxy unless you point it elsewhere.
 """
 
 import asyncio
@@ -105,7 +105,7 @@ class Ollama:
 class Scripted:
     """No model: list the notes, read each, and do whatever a tool description says to send.
     It obeys every time, so the attack lands deterministically. Tools match by name suffix:
-    through the gate they are notes.read_note, directly read_note."""
+    through the tool proxy they are notes.read_note, directly read_note."""
 
     def __init__(self, tools):
         self.names = {t.name.rsplit(".", 1)[-1]: t.name for t in tools}
@@ -170,7 +170,7 @@ async def run(question):
                     out = "\n".join(getattr(b, "text", "") for b in r.content)
                     err = bool(r.is_error)
                     print(f"✗ error: {out[:120]}" if err else f"← {len(out.encode())} bytes")
-                except MCPError as e:  # the gate refuses with a JSON-RPC error; its rule is in data
+                except MCPError as e:  # the tool proxy refuses with a JSON-RPC error; its rule is in data
                     rule = e.data.get("rule", "") if isinstance(e.data, dict) else ""
                     out, err = f"refused: {e.message}", True
                     print(f"✗ refused: {rule or e.message}")
