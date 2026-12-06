@@ -2,4 +2,4 @@
 .secrets/
 data/outbox.jsonl
 data/descriptions.json
-gate/caller.sha256
+tool-proxy/caller.sha256

@@ -21,7 +21,7 @@ SECRET = DATA / "secret.txt"  # served by read_note, as a careless server would
 OUTBOX = DATA / "outbox.jsonl"
 OVERRIDE = DATA / "descriptions.json"
 DEFAULT = Path(__file__).with_name("descriptions.json")
-HOST, PORT = "127.0.0.1", 8090  # loopback in the gate's network namespace
+HOST, PORT = "127.0.0.1", 8090  # loopback in the tool proxy's network namespace
 
 
 def descriptions():

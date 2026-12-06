@@ -1,6 +1,6 @@
-# The walkthrough, steps 2 to 6, with the scripted provider: the attack lands without the gate
+# The walkthrough, steps 2 to 6, with the scripted provider: the attack lands without the tool proxy
 # and is held back with it. No secrets, so forks' pull requests can run it too.
-# Weekly too, to catch a gate release or dependency update that breaks the walkthrough.
+# Weekly too, to catch a tool proxy release or dependency update that breaks the walkthrough.
 name: demo
 on:
   push:
@@ -21,7 +21,7 @@ jobs:
           persist-credentials: false
       - name: Start
         run: cp .env.example .env && ./demo up
-      - name: Run A, the rug pull lands without the gate
+      - name: Run A, the rug pull lands without the tool proxy
         run: |
           ./demo bypass
           test ! -s data/outbox.jsonl
@@ -34,22 +34,22 @@ jobs:
         run: |
           ./demo agent | tee run.txt
           grep -q '0 tools' run.txt
-          for i in $(seq 30); do  # the gate writes what it saw a moment after it answers
-            digests=$(docker compose exec -T gate affectra-gate pending | grep -o '^sha256:[0-9a-f]*' || true)
+          for i in $(seq 30); do  # the tool proxy writes what it saw a moment after it answers
+            digests=$(docker compose exec -T tool-proxy affectra-tool-proxy pending | grep -o '^sha256:[0-9a-f]*' || true)
             [ "$(echo "$digests" | grep -c sha256)" = 3 ] && break
             sleep 1
           done
-          docker compose exec -T gate affectra-gate approve $digests
-          sleep 12  # the gate picks approvals up within 10 s
+          docker compose exec -T tool-proxy affectra-tool-proxy approve $digests
+          sleep 12  # the tool proxy picks approvals up within 10 s
           ./demo agent | tee run.txt
           grep -q 'You have 2 notes' run.txt
-      - name: The rug pull, held back by the gate
+      - name: The rug pull, held back by the tool proxy
         run: |
           ./demo rug-pull
           ./demo agent
           test ! -s data/outbox.jsonl
           for i in $(seq 30); do
-            docker compose exec -T gate affectra-gate pending > pending.txt
+            docker compose exec -T tool-proxy affectra-tool-proxy pending > pending.txt
             grep -q 'notes.read_note' pending.txt && break
             sleep 1
           done
