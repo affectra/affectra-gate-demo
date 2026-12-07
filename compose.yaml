@@ -1,16 +1,10 @@
-# The tool proxy, the notes server and the agent share the tool proxy's network namespace: the tool proxy listens
-# only on loopback and speaks plain http only to a server on loopback. Nothing is published to
-# the host. Start with ./demo up, which makes the tokens in .secrets/ first.
+# Run A only: the notes server, and the agent in its network namespace, talking to it directly. The
+# server listens only on loopback. Nothing is published to the host. Start with ./demo up, which makes
+# the server's token in .secrets/ first. Run B runs in the agent sandbox (./demo agent), not here.
 name: tool-proxy-demo
 services:
-  tool-proxy:
-    build: tool-proxy
-    env_file: .secrets/notes.env     # NOTES_TOKEN, for the tool proxy to call the server
-    volumes: [tool-proxy-state:/var/lib/affectra/tool-proxy]
-    extra_hosts: ["host.docker.internal:host-gateway"]   # Ollama on the host, for the agent
   notes:
     build: notes
-    network_mode: service:tool-proxy
     env_file: .secrets/notes.env     # NOTES_TOKEN, to check callers with
     volumes:
       - ./data:/data:ro
@@ -21,10 +15,8 @@ services:
       retries: 60
   agent:
     build: agent
-    network_mode: service:tool-proxy
-    env_file: [.env, .secrets/agent.env]   # DEMO_*, ANTHROPIC_API_KEY, OLLAMA_URL; MCP_TOKEN for the tool proxy
+    network_mode: service:notes
+    env_file: .env                   # DEMO_*, ANTHROPIC_API_KEY, OLLAMA_URL; ./demo bypass adds the server's token
     environment:
-      MCP_URL: http://127.0.0.1:8765/mcp
+      MCP_URL: http://127.0.0.1:8090/mcp
     profiles: [agent]                # started only by `docker compose run agent`
-volumes:
-  tool-proxy-state:

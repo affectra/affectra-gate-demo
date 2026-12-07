@@ -2,4 +2,4 @@
 .secrets/
 data/outbox.jsonl
 data/descriptions.json
-tool-proxy/caller.sha256
+.sandbox/

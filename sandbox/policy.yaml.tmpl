@@ -1,0 +1,28 @@
+# The security team's policy for the demo's agent. ./demo sign fills in the @…@ values, raises the
+# version and signs it with the demo's key, the only one sandbox.yaml trusts. Edit here, then ./demo sign.
+# The notes server is on a network only the tool proxy shares; it has no egress, so no way out.
+apiVersion: affectra.io/v1alpha1
+kind: Policy
+metadata:
+  name: notes-demo
+  expires: "@EXPIRES@"
+  version: @VERSION@
+agents: [notes-agent]
+isolation: standard   # runc: a Mac's engine VM has no gVisor. On a Linux host with runsc, use gvisor.
+images:
+  allow: ["@REPOS@"]
+models:
+  allow: [claude]     # the model proxy's alias in sandbox.yaml, with DEMO_PROVIDER=anthropic
+  budget: {tokensPerSession: 200000}
+mcp:
+  notes:
+    image: @NOTES_IMAGE@
+    port: 8090
+    env:
+      NOTES_AUTH: network              # no token: the network keeps the agent away from the server
+      NOTES_OUTBOX: /tmp/outbox.jsonl  # gone with the session; the agent's output shows what it sent
+    tools:
+      list_notes:   {class: read}
+      read_note:    {class: read}      # step 8: add `private: true`
+      send_message: {class: egress}
+limits: {cpu: 1, memory: 512Mi, disk: 64Mi, maxTimeout: 10m}

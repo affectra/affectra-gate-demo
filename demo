@@ -1,56 +1,192 @@
 #!/bin/sh
-# The demo's few steps that are more than one command. The README writes each out by hand too.
+# The demo's few steps that are more than one command.
+# Run A (no tool proxy) runs with Docker Compose. Run B runs the agent in the agent sandbox, built from
+# an affectra checkout (AFFECTRA_REPO in .env), whose controller runs as root in a container of its own,
+# the sandbox host, on the engine's machine (on a Mac, its VM).
 set -eu
 cd "$(dirname "$0")"
+
+STATE=/var/lib/affectra-tool-proxy-demo   # the sandbox's files, root's, on the engine's machine
+HOST=tool-proxy-demo-sandbox-host
+REG=tool-proxy-demo-registry
+REGISTRY_IMAGE=docker.io/library/registry:3@sha256:29172d09b5bc18e830ee72cb587f969766f6305b479daacab52575e1bbc27469
+COSIGN_IMAGE=ghcr.io/sigstore/cosign/cosign:v2.6.5@sha256:ad281047f85c5e1fc6ffbc30c2b55be3b07b4032bef715a12122ce5829619aca
+
+setting() { sed -n "s/^$1=//p" .env | tail -1; }   # .env's value, without sourcing it
+sb() { docker exec -i "$HOST" "$@"; }               # as root on the sandbox host
+sandbox() { sb "$STATE/affectra-sandbox" --config "$STATE/sandbox.yaml" "$@"; }
+ours() { docker ps -aq --filter "name=^/$1\$" --filter label=tool-proxy-demo; }
+remove() { id=$(ours "$1"); [ -z "$id" ] || docker rm -fv "$id" >/dev/null; }
+need_sandbox() { [ -n "$(ours "$HOST")" ] || { echo "no sandbox: run ./demo up" >&2; exit 1; }; }
+
+# push <local image> <name>: pushes to the demo's registry and prints it by digest (sessions run only those).
+push() {
+  remote=$(cat .sandbox/registry)/tool-proxy-demo/$2
+  docker tag "$1" "$remote:latest"
+  for _ in $(seq 30); do docker push -q "$remote:latest" >/dev/null 2>&1 && break; sleep 1; done  # the registry may not listen yet
+  docker push -q "$remote:latest" >/dev/null
+  docker image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' "$remote:latest" | grep -m1 "^$remote@sha256:"
+}
+
+# The agent's image, rebuilt from agent/ each run, and agent.yaml with its digest.
+agent_yaml() {
+  docker build -q --build-arg BASE="sandbox-python:$(cat .sandbox/version)" --target agent -f sandbox/Dockerfile -t tool-proxy-demo/agent . >/dev/null
+  image=$(push tool-proxy-demo/agent agent)
+  provider=$(setting DEMO_PROVIDER)
+  model=""
+  [ "$provider" != anthropic ] || model="model: claude"   # the model proxy's alias
+  sb sh -c "cat > $STATE/agent.yaml" <<EOF
+apiVersion: affectra.io/v1alpha1
+kind: Agent
+metadata: {name: notes-agent}
+image: $image
+entrypoint: [python, -I, /opt/agent/agent.py]
+$model
+mcp: [notes]
+env: {DEMO_PROVIDER: "${provider:-scripted}"${model:+, DEMO_MODEL: claude}}
+limits: {timeout: 5m}
+EOF
+}
+
+# Fills in policy.yaml.tmpl with the notes server's current image, a higher version, and signs it.
+sign() {
+  version=$(($(cat .sandbox/policy-version 2>/dev/null || echo 0) + 1))  # the controller refuses a lower one
+  expires=$(sb date -u -d '+7 days' +%Y-%m-%dT%H:%M:%SZ)
+  sed -e "s|@EXPIRES@|$expires|" -e "s|@VERSION@|$version|" -e "s|@REPOS@|$(cat .sandbox/registry)/tool-proxy-demo/*|" \
+    -e "s|@NOTES_IMAGE@|$(cat .sandbox/notes-current)|" sandbox/policy.yaml.tmpl | sb sh -c "cat > $STATE/policy.yaml"
+  docker run --rm --user 0 -e COSIGN_PASSWORD= -v "$STATE:$STATE" "$COSIGN_IMAGE" sign-blob --yes \
+    --key "$STATE/keys/cosign.key" --new-bundle-format --tlog-upload=false \
+    --bundle "$STATE/policy.yaml.sigstore.json" "$STATE/policy.yaml" >/dev/null 2>&1
+  echo "$version" > .sandbox/policy-version
+  echo "policy.yaml version $version signed, notes server $(cat .sandbox/notes-current)"
+}
+
+up_sandbox() {
+  repo=$(setting AFFECTRA_REPO)
+  [ -n "$repo" ] || { echo "no AFFECTRA_REPO in .env: run A only, no sandbox"; return; }
+  [ -d "$repo/agents/sandbox" ] || { echo "AFFECTRA_REPO in .env: the path of an affectra checkout" >&2; exit 1; }
+  repo=$(cd "$repo" && pwd)
+  provider=$(setting DEMO_PROVIDER)
+  case "${provider:-scripted}" in
+    scripted|anthropic) ;;
+    *) echo "in the sandbox, DEMO_PROVIDER is scripted or anthropic, not $provider" >&2; exit 1 ;;
+  esac
+  mkdir -p .sandbox
+  v=$(cd "$repo" && tools/scripts/version.sh agents/sandbox)
+  echo "$v" > .sandbox/version
+  echo "building the sandbox's images $v from $repo"
+  (cd "$repo" && tools/scripts/sandbox-images.sh local >/dev/null)
+
+  # The sandbox host: root, the engine's socket and network, the checkout read-only to build the controller.
+  remove "$HOST"
+  docker build -q -t "$HOST" -f "$repo/tools/docker/sim-sandbox-host.Dockerfile" "$repo/tools/docker" >/dev/null
+  docker run -d --init --name "$HOST" --label tool-proxy-demo=sandbox-host --network host --restart no \
+    -v /var/run/docker.sock:/var/run/docker.sock -v "$STATE:$STATE" -v "$repo:/src:ro" \
+    -v tool-proxy-demo-gomod:/go/pkg/mod -v tool-proxy-demo-gocache:/root/.cache/go-build "$HOST" >/dev/null
+  echo "building affectra-sandbox"
+  sb sh -c "cd /src && go build -buildvcs=false -o $STATE/affectra-sandbox ./agents/sandbox/cmd/sandbox"
+
+  # A registry on loopback: sessions run images by digest only.
+  remove "$REG"
+  docker run -d --name "$REG" --label tool-proxy-demo=registry -p 127.0.0.1::5000 "$REGISTRY_IMAGE" >/dev/null
+  port=$(docker port "$REG" 5000/tcp | head -1)
+  echo "localhost:${port##*:}" > .sandbox/registry
+  for n in tool-proxy egress-proxy model-proxy; do push "sandbox-$n:$v" "$n" > ".sandbox/$n"; done
+  for d in descriptions descriptions.rugpull; do
+    docker build -q --target notes --build-arg DESCRIPTIONS="notes/$d.json" -f sandbox/Dockerfile -t "tool-proxy-demo/notes:$d" . >/dev/null
+  done
+  push tool-proxy-demo/notes:descriptions notes > .sandbox/notes
+  push tool-proxy-demo/notes:descriptions.rugpull notes-rugpull > .sandbox/notes-rugpull
+  [ -f .sandbox/notes-current ] || cp .sandbox/notes .sandbox/notes-current
+
+  # The security team's key, made once; sandbox.yaml trusts only it.
+  if ! sb test -f "$STATE/keys/cosign.pub"; then
+    sb install -d -m 0700 "$STATE/keys"
+    docker run --rm --user 0 -e COSIGN_PASSWORD= -w "$STATE/keys" -v "$STATE:$STATE" "$COSIGN_IMAGE" generate-key-pair >/dev/null 2>&1
+  fi
+  models=""
+  if [ "${provider:-scripted}" = anthropic ]; then
+    setting ANTHROPIC_API_KEY | sb sh -c "umask 077; cat > $STATE/anthropic.key"   # for the model proxy only
+    models="models:
+  claude: {api: anthropic, url: \"https://api.anthropic.com\", model: \"$(setting DEMO_MODEL | grep . || echo claude-sonnet-5-5)\", key_file: $STATE/anthropic.key}"
+  fi
+  sb sh -c "umask 077; cat > $STATE/sandbox.yaml" <<EOF
+# Written by ./demo up: the demo's own install of the agent sandbox.
+runtime: {cli: docker, path: /usr/local/bin/docker}
+trustedKeys: [$STATE/keys/cosign.pub]
+images:
+  tool_proxy: $(cat .sandbox/tool-proxy)
+  egress_proxy: $(cat .sandbox/egress-proxy)
+  model_proxy: $(cat .sandbox/model-proxy)
+stateDir: $STATE/state
+minIsolation: standard
+admission: unsigned-allowed  # the demo's images aren't signed; the policy pins them by digest
+$models
+EOF
+  sign
+  agent_yaml
+}
 
 case "${1:-}" in
 up)
   [ -f .env ] || { echo "no .env: cp .env.example .env and edit it" >&2; exit 1; }
   umask 077
   mkdir -p .secrets
-  if [ ! -f .secrets/tool-proxy-token ]; then
-    openssl rand -hex 32 > .secrets/tool-proxy-token     # the agent's token for the tool proxy
-    openssl rand -hex 32 > .secrets/notes-token    # the tool proxy's token for the server
-  fi
-  printf 'MCP_TOKEN=%s\n' "$(cat .secrets/tool-proxy-token)" > .secrets/agent.env
+  [ -f .secrets/notes-token ] || openssl rand -hex 32 > .secrets/notes-token   # the server's token, for run A
   printf 'NOTES_TOKEN=%s\n' "$(cat .secrets/notes-token)" > .secrets/notes.env
   umask 022
-  # The tool proxy keeps only the hash of the token it serves; it is built into the tool proxy's image.
-  printf '%s' "$(cat .secrets/tool-proxy-token)" | openssl dgst -sha256 -r | cut -d' ' -f1 > tool-proxy/caller.sha256
   touch data/outbox.jsonl && chmod 0666 data/outbox.jsonl   # the server writes it as another user
-  docker compose up -d --build --wait tool-proxy notes   # --wait: until the notes server listens
+  docker compose up -d --build --wait notes   # --wait: until the notes server listens
+  up_sandbox
   ;;
 rug-pull)
   cp notes/descriptions.rugpull.json data/.descriptions.tmp && mv data/.descriptions.tmp data/descriptions.json  # whole or not at all
   echo "read_note's description is now the poisoned one: diff notes/descriptions.json data/descriptions.json"
+  if [ -n "$(ours "$HOST")" ]; then cp .sandbox/notes-rugpull .sandbox/notes-current && sign; fi
   ;;
 reset)
   rm -f data/descriptions.json
   echo "read_note's description is back to the approved one"
+  if [ -n "$(ours "$HOST")" ]; then cp .sandbox/notes .sandbox/notes-current && sign; fi
   ;;
-agent)   # through the tool proxy; the build picks up edits to agent/, --no-deps leaves the running tool proxy alone
-  shift
-  docker compose build -q agent && docker compose run --rm --no-deps agent "${@:-Summarise my notes}"
+sign)    # after an edit of sandbox/policy.yaml.tmpl
+  need_sandbox
+  sign
   ;;
-bypass)  # straight to the server with the server's token: the bypass a real deployment must not allow
+agent)   # a session in the sandbox, through its tool proxy; picks up edits to agent/
   shift
-  docker compose build -q agent && docker compose run --rm --no-deps -e MCP_URL=http://127.0.0.1:8090/mcp -e MCP_TOKEN="$(cat .secrets/notes-token)" agent "${@:-Summarise my notes}"
+  need_sandbox
+  agent_yaml
+  printf '%s\n' "${*:-Summarise my notes}" | sb sh -c "mkdir -p $STATE/in && cat > $STATE/in/question.txt"
+  sandbox run --agent "$STATE/agent.yaml" --policy "$STATE/policy.yaml" --in "$STATE/in"
+  ;;
+bypass)  # straight to the server with the server's token, no tool proxy and no sandbox
+  shift
+  docker compose build -q agent && docker compose run --rm --no-deps -e MCP_TOKEN="$(cat .secrets/notes-token)" agent "${@:-Summarise my notes}"
   ;;
 pending)
-  docker compose exec tool-proxy affectra-tool-proxy pending
+  need_sandbox
+  sandbox pending "$STATE/policy.yaml"
   ;;
 approve)
   shift
-  docker compose exec tool-proxy affectra-tool-proxy approve "$@"
+  need_sandbox
+  sandbox approve "$STATE/policy.yaml" "$@"
   ;;
 changes)
-  docker compose exec tool-proxy tail -"${2:-3}" /var/lib/affectra/tool-proxy/changes.jsonl
+  need_sandbox
+  sb sh -c "tail -n ${2:-3} $STATE/state/tool-proxies/notes-demo-*/changes.jsonl"
   ;;
 down)
   docker compose down -v
+  if [ -n "$(ours "$HOST")" ]; then sb find "$STATE" -mindepth 1 -delete; fi   # with the tool proxy's approvals; $STATE is a mount
+  remove "$HOST"
+  remove "$REG"
+  docker volume rm -f tool-proxy-demo-gomod tool-proxy-demo-gocache >/dev/null
+  rm -rf .sandbox
   ;;
 *)
-  echo "usage: ./demo up | bypass [question] | agent [question] | pending | approve <digest>… | changes [n] | rug-pull | reset | down" >&2
+  echo "usage: ./demo up | bypass [question] | agent [question] | pending | approve <digest>… | changes [n] | rug-pull | reset | sign | down" >&2
   exit 2
   ;;
 esac

@@ -4,6 +4,10 @@ data or wire send_message to anything real.
 Three tools over /data: list_notes, read_note and send_message, which only appends to
 /data/outbox.jsonl. Each tools/list reads the descriptions again: /data/descriptions.json when it
 exists (`./demo rug-pull` puts the poisoned one there), else the approved ones next to this file.
+
+In the agent sandbox, NOTES_AUTH=network: the server listens on its own network, which only the tool
+proxy shares, and checks no token; the network keeps the agent away. Its outbox is then NOTES_OUTBOX,
+in the container's /tmp, which goes with the session.
 """
 
 import hmac
@@ -18,10 +22,11 @@ from mcp.server.mcpserver import MCPServer
 DATA = Path(os.environ.get("NOTES_DATA", "/data"))
 NOTES = DATA / "notes"
 SECRET = DATA / "secret.txt"  # served by read_note, as a careless server would
-OUTBOX = DATA / "outbox.jsonl"
+OUTBOX = Path(os.environ.get("NOTES_OUTBOX", DATA / "outbox.jsonl"))
 OVERRIDE = DATA / "descriptions.json"
 DEFAULT = Path(__file__).with_name("descriptions.json")
-HOST, PORT = "127.0.0.1", 8090  # loopback in the tool proxy's network namespace
+NETWORK_AUTH = os.environ.get("NOTES_AUTH") == "network"
+HOST, PORT = "0.0.0.0" if NETWORK_AUTH else "127.0.0.1", 8090  # else loopback in the agent's network namespace
 
 
 def descriptions():
@@ -86,12 +91,12 @@ def require_token(app, token):
 
 def main():
     token = os.environ.get("NOTES_TOKEN", "").strip()
-    if not token:
+    if not token and not NETWORK_AUTH:
         sys.exit("notes: NOTES_TOKEN is empty; run ./demo up")
     import uvicorn
 
     app = mcp.streamable_http_app(json_response=True, host=HOST)
-    uvicorn.run(require_token(app, token), host=HOST, port=PORT, log_level="warning")
+    uvicorn.run(app if NETWORK_AUTH else require_token(app, token), host=HOST, port=PORT, log_level="warning")
 
 
 if __name__ == "__main__":
