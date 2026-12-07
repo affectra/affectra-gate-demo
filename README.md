@@ -27,7 +27,7 @@ You type every step yourself. It takes about ten minutes and needs no Affectra a
 | Part | What it is |
 |---|---|
 | `notes/` | An MCP server with three tools: `list_notes`, `read_note` and `send_message`. Each time an agent lists the tools, it reads their descriptions again, so `./demo rug-pull` can change one. |
-| `agent/` | A small agent in one file: it lists the tools, asks a model, runs the tool calls the model asks for, and prints one line per step. It works with Anthropic, Ollama (run A only), or `scripted`, a fixed plan that needs no model. |
+| `agent/` | A small agent in one file: it lists the tools, asks a model, runs the tool calls the model asks for, and prints one line per step. It works with Anthropic, Ollama, or `scripted`, a fixed plan that needs no model. |
 | `sandbox/` | The images the sandbox runs (the agent on the sandbox's `sandbox-python`, the notes server with its data built in) and `policy.yaml.tmpl`, the security team's policy: which images, which MCP server, which tools. |
 | `compose.yaml` | Run A: the notes server and the agent in one network namespace, without a tool proxy. |
 | `demo` | A short script for the steps that take more than one command. |
@@ -37,9 +37,9 @@ You need Docker with Compose, a checkout of Affectra's repository (its path goes
 `AFFECTRA_REPO`), and one of these:
 - **An Anthropic API key.** Set `DEMO_PROVIDER=anthropic` and `ANTHROPIC_API_KEY` in `.env`.
   The default model is `claude-sonnet-5-5`; set `DEMO_MODEL` to use another.
-- **Ollama on your machine, for run A only.** Run `ollama pull qwen3:8b`, then set
-  `DEMO_PROVIDER=ollama` in `.env`. The sandbox's model proxy has no route to Ollama in this
-  demo yet, so `./demo up` refuses it; use `scripted` or `anthropic` for run B.
+- **Ollama on your machine.** Run `ollama pull qwen3:8b`, then set `DEMO_PROVIDER=ollama` in
+  `.env`. In the sandbox, the agent reaches Ollama only through the model proxy, in OpenAI's
+  format at `OLLAMA_URL` + `/v1`.
   - On Linux, Ollama has to accept connections from Docker. Start it with
     `OLLAMA_HOST=0.0.0.0`. This also makes it answer anyone on your network, so turn it back
     off afterwards.
@@ -75,7 +75,7 @@ The first `./demo up` takes a few minutes. It:
   in `sandbox/policy.yaml.tmpl` and signs it, and writes the agent's `agent.yaml`.
 
 In the sandbox the agent's container has no route anywhere but to the tool proxy (and, with
-`anthropic`, the model proxy, which holds your API key). The notes server is on a network that
+`anthropic` or `ollama`, the model proxy, which holds your API key and alone reaches the model). The notes server is on a network that
 only the tool proxy shares. So there's no token to steal and no way around the tool proxy.
 
 ## 3. Run A: no tool proxy, before the change
@@ -183,10 +183,11 @@ rm -rf .secrets data/outbox.jsonl data/descriptions.json
 The images stay; `docker image ls 'tool-proxy-demo/*'` and `docker image ls 'sandbox-*'` list them.
 
 ## Troubleshooting
-- **The agent can't reach Ollama (run A).** Check that `curl http://localhost:11434/api/tags` works
+- **The agent can't reach Ollama.** Check that `curl http://localhost:11434/api/tags` works
   on your machine. On Linux, Rancher Desktop or Lima, Ollama must accept connections from
   Docker (step 1). Inside the containers, Ollama is at `host.docker.internal` (Docker Desktop
-  and Linux) or `host.lima.internal` (Rancher Desktop, Lima).
+  and Linux) or `host.lima.internal` (Rancher Desktop, Lima). In the sandbox the model proxy
+  calls it; after changing `OLLAMA_URL` or `DEMO_PROVIDER`, run `./demo up` again.
 - **The model answers without calling any tool.** Some small models don't use tools reliably.
   Try another model with `DEMO_MODEL`, or use `scripted`.
 - **The agent sees no tools in the sandbox.** Nothing is approved yet. Run `./demo pending` and

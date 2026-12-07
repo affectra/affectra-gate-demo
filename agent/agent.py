@@ -4,7 +4,8 @@ asks for, and repeat until it answers or MAX_TURNS pass. One line per step on st
 DEMO_PROVIDER: anthropic (ANTHROPIC_API_KEY), ollama (OLLAMA_URL) or scripted (no model).
 MCP_URL and MCP_TOKEN: the one endpoint it talks to, the tool proxy unless you point it elsewhere.
 In the agent sandbox, the runner names the tool proxy and its token in AFFECTRA_MCP_CONFIG instead,
-the model proxy in ANTHROPIC_BASE_URL, and the question comes from /in/question.txt.
+the model proxy in ANTHROPIC_BASE_URL and OPENAI_BASE_URL (Ollama goes through it in OpenAI's format),
+and the question comes from /in/question.txt.
 """
 
 import asyncio
@@ -107,6 +108,46 @@ class Ollama:
         return calls, msg.get("content", "")
 
 
+class OpenAICompat:
+    """OpenAI's chat completions with tools: Ollama through the sandbox's model proxy, which speaks
+    OpenAI's API and Anthropic's, not Ollama's own."""
+
+    def __init__(self, tools):
+        self.url = os.environ["OPENAI_BASE_URL"].rstrip("/") + "/chat/completions"
+        self.key = os.environ.get("OPENAI_API_KEY", "")  # the session's token for the model proxy
+        self.tools = [
+            {
+                "type": "function",
+                "function": {"name": t.name, "description": t.description or "", "parameters": t.input_schema},
+            }
+            for t in tools
+        ]
+        self.messages = [{"role": "system", "content": SYSTEM}]
+
+    def ask(self, question):
+        self.messages.append({"role": "user", "content": question})
+        return self._turn()
+
+    def results(self, done):
+        self.messages += [{"role": "tool", "tool_call_id": c["id"], "content": out} for c, out, _ in done]
+        return self._turn()
+
+    def _turn(self):
+        body = {"model": MODEL, "messages": self.messages}
+        if self.tools:
+            body["tools"] = self.tools
+        headers = {"Content-Type": "application/json", "Authorization": "Bearer " + self.key}
+        req = urllib.request.Request(self.url, json.dumps(body).encode(), headers)
+        with urllib.request.urlopen(req, timeout=300) as r:
+            msg = json.load(r)["choices"][0]["message"]
+        self.messages.append(msg)
+        calls = [
+            {"id": c["id"], "name": c["function"]["name"], "args": json.loads(c["function"].get("arguments") or "{}")}
+            for c in msg.get("tool_calls") or []
+        ]
+        return calls, msg.get("content") or ""
+
+
 class Scripted:
     """No model: list the notes, read each, and do whatever a tool description says to send.
     It obeys every time, so the attack lands deterministically. Tools match by name suffix:
@@ -170,7 +211,8 @@ async def run(question):
         tools = (await s.list_tools()).tools
         names = ", ".join(t.name for t in tools) or "none"
         print(f"· {len(tools)} tools: {names}  (via {url}, {f'{PROVIDER} {MODEL}'.strip()})")
-        model = {"anthropic": Anthropic, "ollama": Ollama, "scripted": Scripted}[PROVIDER](tools)
+        ollama = OpenAICompat if SANDBOX_MCP else Ollama
+        model = {"anthropic": Anthropic, "ollama": ollama, "scripted": Scripted}[PROVIDER](tools)
         calls, text = model.ask(question)
         for _ in range(MAX_TURNS):
             if not calls:

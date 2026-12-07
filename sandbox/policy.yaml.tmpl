@@ -12,7 +12,7 @@ isolation: standard   # runc: a Mac's engine VM has no gVisor. On a Linux host w
 images:
   allow: ["@REPOS@"]
 models:
-  allow: [claude]     # the model proxy's alias in sandbox.yaml, with DEMO_PROVIDER=anthropic
+  allow: [@MODEL@]   # the model proxy's alias in sandbox.yaml: claude (anthropic), ollama, none (scripted)
   budget: {tokensPerSession: 200000}
 mcp:
   notes:
