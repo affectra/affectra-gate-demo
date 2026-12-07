@@ -195,6 +195,9 @@ The images stay; `docker image ls 'tool-proxy-demo/*'` and `docker image ls 'san
 - **A session refuses the policy.** The controller says why: not signed by the trusted key,
   expired (a signature lasts 7 days: run `./demo sign`), or a version lower than one it has run.
   Don't edit the policy on the sandbox host: change `sandbox/policy.yaml.tmpl` and `./demo sign`.
+- **`another session of policy notes-demo-… runs`.** The sandbox runs one session of a policy at a
+  time, and another `./demo agent` is still running, perhaps in another terminal. Wait until it
+  ends, then run yours.
 - **`isolation: standard`.** The policy runs the containers with runc, because a Mac's engine VM
   has no gVisor. On a Linux host with gVisor's `runsc`, set `isolation: gvisor`.
 - **The session's own log.** The controller keeps each session's files under
