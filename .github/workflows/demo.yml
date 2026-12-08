@@ -1,7 +1,6 @@
 # The walkthrough's run A, steps 2 to 4, with the scripted provider: the attack lands without the tool
-# proxy. No secrets, so forks' pull requests can run it too. Run B needs the agent sandbox, which has no
-# release yet and builds from Affectra's private repository, so it isn't run here (shortcut: add it
-# once the sandbox ships images).
+# proxy. No secrets, so forks' pull requests can run it too. Run B needs the agent sandbox, whose release
+# and images are private for now, so it isn't run here (shortcut: add it once they are public).
 # Weekly too, to catch a tool proxy release or dependency update that breaks the walkthrough.
 name: demo
 on:
@@ -22,7 +21,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Start
-        run: cp .env.example .env && sed -i 's/^AFFECTRA_REPO=.*/AFFECTRA_REPO=/' .env && ./demo up
+        run: cp .env.example .env && sed -i 's/^DEMO_SANDBOX=.*/DEMO_SANDBOX=off/' .env && ./demo up
       - name: Run A, the rug pull lands without the tool proxy
         run: |
           ./demo bypass

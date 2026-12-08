@@ -1,8 +1,8 @@
 #!/bin/sh
 # The demo's few steps that are more than one command.
-# Run A (no tool proxy) runs with Docker Compose. Run B runs the agent in the agent sandbox, built from
-# an affectra checkout (AFFECTRA_REPO in .env), whose controller runs as root in a container of its own,
-# the sandbox host, on the engine's machine (on a Mac, its VM).
+# Run A (no tool proxy) runs with Docker Compose. Run B runs the agent in the agent sandbox, whose
+# controller runs as root in a container of its own, the sandbox host, on the engine's machine (on a Mac,
+# its VM), with the engine's socket.
 set -eu
 cd "$(dirname "$0")"
 
@@ -11,6 +11,15 @@ HOST=tool-proxy-demo-sandbox-host
 REG=tool-proxy-demo-registry
 REGISTRY_IMAGE=docker.io/library/registry:3@sha256:29172d09b5bc18e830ee72cb587f969766f6305b479daacab52575e1bbc27469
 COSIGN_IMAGE=ghcr.io/sigstore/cosign/cosign:v2.6.5@sha256:ad281047f85c5e1fc6ffbc30c2b55be3b07b4032bef715a12122ce5829619aca
+HOST_IMAGE=docker.io/library/docker:29-cli@sha256:4e60c31615e83523afbb59773b25d055c0da9edcd5f80a4c6a6eebad49de1a25
+# The agent sandbox's release: the controller from its GitHub release, checked against its SHA256SUMS,
+# and the sidecars' images. A bump changes all of them (and sandbox-python in sandbox/Dockerfile).
+SANDBOX_VERSION=0.1.0
+SANDBOX_SHA256_amd64=3dc419e68f6b3f4ac2ccdbd95b240c866947cab7a9bc0ad5168e44c4db46957c
+SANDBOX_SHA256_arm64=032d8ceb92d3d52136683739b368e11f188451643d8b8e61426bc983cdfdf83f
+TOOL_PROXY_IMAGE=ghcr.io/affectra/sandbox-tool-proxy@sha256:2eeb0cf6e1fc8e4a01f4119f9576c661822d792372e8135bac7be9b513276496
+EGRESS_PROXY_IMAGE=ghcr.io/affectra/sandbox-egress-proxy@sha256:03c0992b22e22fa4a517771d5323948a2cbacd09d61f3207feca502390ceed9b
+MODEL_PROXY_IMAGE=ghcr.io/affectra/sandbox-model-proxy@sha256:f0eb73d05fad023c4a63e63bbcb8ccbe8cce8053e2d17ed3415516c06b3b0187
 
 setting() { sed -n "s/^$1=//p" .env | tail -1; }   # .env's value, without sourcing it
 alias_of() { case "$(setting DEMO_PROVIDER)" in anthropic) echo claude ;; ollama) echo ollama ;; esac; }  # the model proxy's
@@ -31,7 +40,7 @@ push() {
 
 # The agent's image, rebuilt from agent/ each run, and agent.yaml with its digest.
 agent_yaml() {
-  docker build -q --build-arg BASE="sandbox-python:$(cat .sandbox/version)" --target agent -f sandbox/Dockerfile -t tool-proxy-demo/agent . >/dev/null
+  docker build -q --target agent -f sandbox/Dockerfile -t tool-proxy-demo/agent . >/dev/null
   image=$(push tool-proxy-demo/agent agent)
   provider=$(setting DEMO_PROVIDER)
   alias=$(alias_of)
@@ -53,7 +62,7 @@ EOF
 # Fills in policy.yaml.tmpl with the notes server's current image, a higher version, and signs it.
 sign() {
   version=$(($(cat .sandbox/policy-version 2>/dev/null || echo 0) + 1))  # the controller refuses a lower one
-  expires=$(sb date -u -d '+7 days' +%Y-%m-%dT%H:%M:%SZ)
+  expires=$(sb sh -c 'date -u -d "@$(($(date +%s) + 604800))" +%Y-%m-%dT%H:%M:%SZ')   # in 7 days
   sed -e "s|@EXPIRES@|$expires|" -e "s|@VERSION@|$version|" -e "s|@MODEL@|$(alias_of)|" -e "s|@REPOS@|$(cat .sandbox/registry)/tool-proxy-demo/*|" \
     -e "s|@NOTES_IMAGE@|$(cat ".sandbox/$(cat .sandbox/notes-current)")|" sandbox/policy.yaml.tmpl | sb sh -c "cat > $STATE/policy.yaml"
   docker run --rm --user 0 -e COSIGN_PASSWORD= -v "$STATE:$STATE" "$COSIGN_IMAGE" sign-blob --yes \
@@ -64,36 +73,35 @@ sign() {
 }
 
 up_sandbox() {
-  repo=$(setting AFFECTRA_REPO)
-  [ -n "$repo" ] || { echo "no AFFECTRA_REPO in .env: run A only, no sandbox"; return; }
-  [ -d "$repo/agents/sandbox" ] || { echo "AFFECTRA_REPO in .env: the path of an affectra checkout" >&2; exit 1; }
-  repo=$(cd "$repo" && pwd)
+  [ "$(setting DEMO_SANDBOX)" != off ] || { echo "DEMO_SANDBOX=off: run A only"; return; }
   provider=$(setting DEMO_PROVIDER)
   case "${provider:-scripted}" in
     scripted|anthropic|ollama) ;;
     *) echo "DEMO_PROVIDER is scripted, anthropic or ollama, not $provider" >&2; exit 1 ;;
   esac
   mkdir -p .sandbox
-  v=$(cd "$repo" && tools/scripts/version.sh agents/sandbox)
-  echo "$v" > .sandbox/version
-  echo "building the sandbox's images $v from $repo"
-  (cd "$repo" && tools/scripts/sandbox-images.sh local >/dev/null)
+  arch=$(docker version -f '{{.Server.Arch}}')
+  tarball=affectra-sandbox_${SANDBOX_VERSION}_linux_$arch.tar.gz
+  if [ ! -f ".sandbox/$tarball" ]; then
+    echo "downloading affectra-sandbox $SANDBOX_VERSION"
+    gh release download --repo affectra/affectra "agents/sandbox/v$SANDBOX_VERSION" -p "$tarball" -D .sandbox
+  fi
+  want=$(eval echo "\$SANDBOX_SHA256_$arch")
+  echo "$want  .sandbox/$tarball" | shasum -a 256 -c - >/dev/null || { rm -f ".sandbox/$tarball"; echo "$tarball: checksum mismatch" >&2; exit 1; }
+  # The sidecars, pulled here with your registry login: the controller's runtime runs what it finds.
+  for i in "$TOOL_PROXY_IMAGE" "$EGRESS_PROXY_IMAGE" "$MODEL_PROXY_IMAGE"; do docker pull -q "$i" >/dev/null; done
 
-  # The sandbox host: root, the engine's socket and network, the checkout read-only to build the controller.
+  # The sandbox host: root, the engine's socket and network, the controller from the release.
   remove "$HOST"
-  docker build -q -t "$HOST" -f "$repo/tools/docker/sim-sandbox-host.Dockerfile" "$repo/tools/docker" >/dev/null
   docker run -d --init --name "$HOST" --label tool-proxy-demo=sandbox-host --network host --restart no \
-    -v /var/run/docker.sock:/var/run/docker.sock -v "$STATE:$STATE" -v "$repo:/src:ro" \
-    -v tool-proxy-demo-gomod:/go/pkg/mod -v tool-proxy-demo-gocache:/root/.cache/go-build "$HOST" >/dev/null
-  echo "building affectra-sandbox"
-  sb sh -c "cd /src && go build -buildvcs=false -o $STATE/affectra-sandbox ./agents/sandbox/cmd/sandbox"
+    -v /var/run/docker.sock:/var/run/docker.sock -v "$STATE:$STATE" "$HOST_IMAGE" sleep infinity >/dev/null
+  sb tar -xzf - -C "$STATE" --strip-components=1 "${tarball%.tar.gz}/affectra-sandbox" < ".sandbox/$tarball"
 
   # A registry on loopback: sessions run images by digest only.
   remove "$REG"
   docker run -d --name "$REG" --label tool-proxy-demo=registry -p 127.0.0.1::5000 "$REGISTRY_IMAGE" >/dev/null
   port=$(docker port "$REG" 5000/tcp | head -1)
   echo "localhost:${port##*:}" > .sandbox/registry
-  for n in tool-proxy egress-proxy model-proxy; do push "sandbox-$n:$v" "$n" > ".sandbox/$n"; done
   for d in descriptions descriptions.rugpull; do
     docker build -q --target notes --build-arg DESCRIPTIONS="notes/$d.json" -f sandbox/Dockerfile -t "tool-proxy-demo/notes:$d" . >/dev/null
   done
@@ -123,9 +131,9 @@ up_sandbox() {
 runtime: {cli: docker, path: /usr/local/bin/docker}
 trustedKeys: [$STATE/keys/cosign.pub]
 images:
-  tool_proxy: $(cat .sandbox/tool-proxy)
-  egress_proxy: $(cat .sandbox/egress-proxy)
-  model_proxy: $(cat .sandbox/model-proxy)
+  tool_proxy: ${TOOL_PROXY_IMAGE}
+  egress_proxy: ${EGRESS_PROXY_IMAGE}
+  model_proxy: ${MODEL_PROXY_IMAGE}
 stateDir: $STATE/state
 minIsolation: standard
 admission: unsigned-allowed  # the demo's images aren't signed; the policy pins them by digest
@@ -190,7 +198,6 @@ down)
   if [ -n "$(ours "$HOST")" ]; then sb find "$STATE" -mindepth 1 -delete; fi   # with the tool proxy's approvals; $STATE is a mount
   remove "$HOST"
   remove "$REG"
-  docker volume rm -f tool-proxy-demo-gomod tool-proxy-demo-gocache >/dev/null
   rm -rf .sandbox
   ;;
 *)

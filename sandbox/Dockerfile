@@ -1,9 +1,10 @@
 # The demo's two images for the agent sandbox. ./demo up builds both from the repo's root.
-# Target agent: agent.py on the sandbox's sandbox-python (BASE), whose runner starts it as agent.yaml says.
+# Target agent: agent.py on the sandbox's released sandbox-python (BASE), whose runner starts it as agent.yaml says.
 # Target notes: the notes server with its notes and secret built in: the sandbox mounts nothing into an
 # MCP server. DESCRIPTIONS is the description file it serves; ./demo up also builds the rug-pulled one.
 # Both run as uid 10001, which the sandbox picks; the files stay root's.
-ARG BASE=sandbox-python
+# sandbox-python 0.1.0, the sandbox's release: ./demo up's SANDBOX_VERSION.
+ARG BASE=ghcr.io/affectra/sandbox-python@sha256:ccf2d1e280186d6819592f26e0441a5705c4f846a358d8493cac3063f67e7444
 FROM ${BASE} AS agent
 USER root
 COPY agent/requirements.txt /opt/agent/requirements.txt

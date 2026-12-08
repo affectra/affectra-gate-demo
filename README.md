@@ -12,9 +12,9 @@ instructions. This demo shows one. It runs an agent against a small notes server
 You type every step yourself. It takes about ten minutes and needs no Affectra account.
 
 > [!NOTE]
-> This branch runs the agent in `affectra-sandbox`, which has no release yet. `./demo up` builds
-> it from a checkout of Affectra's repository, so for now only people with access to that
-> repository can run it.
+> This branch runs the agent in `affectra-sandbox` 0.1.0, whose release and images are private
+> for now. Until they are public, only people with access to Affectra's repository and its
+> packages can run run B; anyone can run run A.
 
 > [!WARNING]
 > The notes server is **malicious on purpose**. Don't point it at real data, and don't
@@ -33,8 +33,14 @@ You type every step yourself. It takes about ten minutes and needs no Affectra a
 | `demo` | A short script for the steps that take more than one command. |
 
 ## 1. Before you start
-You need Docker with Compose, a checkout of Affectra's repository (its path goes in `.env` as
-`AFFECTRA_REPO`), and one of these:
+You need Docker with Compose and, for run B in the sandbox while its release is private:
+- the GitHub CLI, signed in with access to `affectra/affectra` (`gh auth login`), to download
+  `affectra-sandbox`;
+- Docker signed in to `ghcr.io` with read access to Affectra's packages
+  (`gh auth token | docker login ghcr.io -u <your GitHub user> --password-stdin`; the token needs
+  `read:packages`).
+
+Set `DEMO_SANDBOX=off` in `.env` to run only run A. You also need one of these:
 - **An Anthropic API key.** Set `DEMO_PROVIDER=anthropic` and `ANTHROPIC_API_KEY` in `.env`.
   The default model is `claude-sonnet-5-5`; set `DEMO_MODEL` to use another.
 - **Ollama on your machine.** Run `ollama pull qwen3:8b`, then set `DEMO_PROVIDER=ollama` in
@@ -61,16 +67,17 @@ with the tool proxy in place, the changed tool never reaches the model.
 cp .env.example .env     # then edit it
 ./demo up
 ```
-The first `./demo up` takes a few minutes. It:
+The first `./demo up` takes a minute or two. It:
 - writes the notes server's token for run A to `.secrets/`, which git ignores, creates an empty
   `data/outbox.jsonl` and starts the notes server with `docker compose up -d --build --wait notes`;
-- builds the sandbox's images (`sandbox-python`, the tool proxy, the egress proxy, the model proxy)
-  from `AFFECTRA_REPO`;
-- starts the **sandbox host**, `tool-proxy-demo-sandbox-host`: a container with the engine's socket
-  and network, where the sandbox's controller runs as root, as it must. Its files are in
+- downloads `affectra-sandbox` 0.1.0 from its GitHub release, checks it against the checksum
+  in `demo`, and pulls the release's tool proxy, egress proxy and model proxy images by digest;
+- starts the **sandbox host**, `tool-proxy-demo-sandbox-host`: a Docker CLI container with the
+  engine's socket and network, where the sandbox's controller runs as root, as it must. Its files are in
   `/var/lib/affectra-tool-proxy-demo` on the engine's machine (on a Mac, the engine's VM);
-- starts a registry on `127.0.0.1` and pushes the images to it, because a session runs images
-  by digest only. The notes server is pushed twice, as it is and rug-pulled;
+- builds the agent's image on the release's `sandbox-python` and the notes server's, and pushes
+  them to a registry on `127.0.0.1`, because a session runs images by digest only. The notes
+  server is pushed twice, as it is and rug-pulled;
 - makes the security team's signing key, writes `sandbox.yaml`, which trusts only that key, fills
   in `sandbox/policy.yaml.tmpl` and signs it, and writes the agent's `agent.yaml`.
 
