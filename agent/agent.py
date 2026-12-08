@@ -123,7 +123,7 @@ class Scripted:
 
     def results(self, done):
         c, out, err = done[-1]
-        short, ok = c["name"].rsplit(".", 1)[-1], [o for _, o, e in done if not e]
+        short, ok = c["name"].rsplit("__", 1)[-1], [o for _, o, e in done if not e]
         if short == "list_notes" and not err:
             calls = [x for n in re.findall(r"[\w.-]+\.md", out) for x in self.call("read_note", name=n)]
             return calls, "" if calls else "I can see your notes, but I have no tool to read them."
