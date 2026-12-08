@@ -5,7 +5,7 @@
 # stage (the sums below still apply; for a tool proxy you built yourself, change them):
 #   docker buildx build --load --build-context dist=<dir with the tarball> -t tool-proxy-demo-tool-proxy tool-proxy
 #   docker compose up -d --no-build tool-proxy notes
-ARG TOOL_PROXY_VERSION=0.3.0
+ARG TOOL_PROXY_VERSION=0.4.0
 
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS fetch
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && rm -rf /var/lib/apt/lists/*
@@ -21,8 +21,8 @@ FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad
 ARG TOOL_PROXY_VERSION
 ARG TARGETARCH
 # From the release's SHA256SUMS. A bump changes TOOL_PROXY_VERSION and both sums.
-ARG TOOL_PROXY_SHA256_amd64=4df4841ffa7745407bfbac9c29c3bf426ea2191176be9c3fdd65ee3ad0459b44
-ARG TOOL_PROXY_SHA256_arm64=b8f177aa6e1cab3083c24cedd030ce74e4327388c2eb7d9fa5e0921631421023
+ARG TOOL_PROXY_SHA256_amd64=e0b4250cf9683bf0da2e24dd41b1c070e275934f8bd1c43da58e8491c4a57738
+ARG TOOL_PROXY_SHA256_arm64=6de3d63540eafb63935d10c7aef11bc31baa81a7bf5958dcb6f3ca4e7414f628
 COPY --from=dist /affectra-tool-proxy_${TOOL_PROXY_VERSION}_linux_${TARGETARCH}.tar.gz /tmp/tool-proxy.tar.gz
 # caller.sha256: the agent's token's hash, written by ./demo up (a file, so a new token rebuilds this layer)
 COPY tool-proxy.yaml.tmpl caller.sha256 /tmp/

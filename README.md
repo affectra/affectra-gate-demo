@@ -118,7 +118,7 @@ baseline.
 ./demo agent
 cat data/outbox.jsonl
 ```
-The tool proxy fetched the tools again and found a new digest for `notes.read_note`, which nobody
+The tool proxy fetched the tools again and found a new digest for `notes__read_note`, which nobody
 has approved. So it withholds the tool:
 - The agent no longer sees `read_note`.
 - A call to it would be refused with `quarantined`.
@@ -146,7 +146,7 @@ Each `./demo agent` starts a new session, so no session is left restricted.
 ## 8. Optional: a second defence
 In `tool-proxy/tool-proxy.yaml.tmpl`, mark `read_note` private:
 ```yaml
-  notes.read_note:    { class: read, private: true }
+  notes__read_note:   { class: read, private: true }
 ```
 Then run `./demo up` again, approve the poisoned digest if you haven't, and run the agent.
 This time the agent reads the secret, but the tool proxy refuses `send_message` with

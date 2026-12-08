@@ -10,6 +10,6 @@ servers:
     url: http://127.0.0.1:8090/mcp
     token_env: NOTES_TOKEN   # only the tool proxy and the server have it
 tools:
-  notes.list_notes:   { class: read }
-  notes.read_note:    { class: read }    # step 8: add `private: true`
-  notes.send_message: { class: egress }
+  notes__list_notes: { class: read }
+  notes__read_note: { class: read }    # step 8: add `private: true`
+  notes__send_message: { class: egress }
