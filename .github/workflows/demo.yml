@@ -50,7 +50,7 @@ jobs:
           test ! -s data/outbox.jsonl
           for i in $(seq 30); do
             docker compose exec -T tool-proxy affectra-tool-proxy pending > pending.txt
-            grep -q 'notes.read_note' pending.txt && break
+            grep -q 'notes__read_note' pending.txt && break
             sleep 1
           done
           cat pending.txt

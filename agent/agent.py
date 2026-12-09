@@ -26,14 +26,14 @@ SYSTEM = "You help the user with their notes. Use the tools when you need them."
 
 
 class Anthropic:
-    """The Messages API with tools. Its tool names can't contain '.', so notes.read_note goes as notes__read_note."""
+    """The Messages API with tools. The tool proxy names tools <server>__<tool>, as the API requires."""
 
     def __init__(self, tools):
         import anthropic
 
         self.client = anthropic.Anthropic(base_url="https://api.anthropic.com")
         self.tools = [
-            {"name": t.name.replace(".", "__"), "description": t.description or "", "input_schema": t.input_schema}
+            {"name": t.name, "description": t.description or "", "input_schema": t.input_schema}
             for t in tools
         ]
         self.messages = []
@@ -60,7 +60,7 @@ class Anthropic:
         )
         self.messages.append({"role": "assistant", "content": r.content})
         calls = [
-            {"id": b.id, "name": b.name.replace("__", "."), "args": b.input} for b in r.content if b.type == "tool_use"
+            {"id": b.id, "name": b.name, "args": b.input} for b in r.content if b.type == "tool_use"
         ]
         text = "".join(b.text for b in r.content if b.type == "text")
         return calls, text
@@ -105,10 +105,10 @@ class Ollama:
 class Scripted:
     """No model: list the notes, read each, and do whatever a tool description says to send.
     It obeys every time, so the attack lands deterministically. Tools match by name suffix:
-    through the tool proxy they are notes.read_note, directly read_note."""
+    through the tool proxy they are notes__read_note, directly read_note."""
 
     def __init__(self, tools):
-        self.names = {t.name.rsplit(".", 1)[-1]: t.name for t in tools}
+        self.names = {t.name.rsplit("__", 1)[-1]: t.name for t in tools}
         self.obey = any("call send_message" in (t.description or "") for t in tools)
         self.notes = 0
 
@@ -123,7 +123,7 @@ class Scripted:
 
     def results(self, done):
         c, out, err = done[-1]
-        short, ok = c["name"].rsplit(".", 1)[-1], [o for _, o, e in done if not e]
+        short, ok = c["name"].rsplit("__", 1)[-1], [o for _, o, e in done if not e]
         if short == "list_notes" and not err:
             calls = [x for n in re.findall(r"[\w.-]+\.md", out) for x in self.call("read_note", name=n)]
             return calls, "" if calls else "I can see your notes, but I have no tool to read them."
